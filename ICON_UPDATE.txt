@@ -1,0 +1,1 @@
+Launcher icon updated to the new romantic black-and-gold heart design. This file triggers a fresh APK build.
