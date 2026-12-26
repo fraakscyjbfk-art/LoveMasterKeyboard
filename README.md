@@ -1,5 +1,15 @@
 # LoveMasterKeyboard
 
+## 心语 AI · Android 离线输入法
+
+在聊天里复制对方的话，点键盘的 **粘贴并回复**，从最多三句候选里挑一句填入。由你确认后发送。
+
+[下载心语 AI 1.2 安装包](https://github.com/fraakscyjbfk-art/LoveMasterKeyboard/releases/tag/xinyu-v1.2.0) · [安装与使用](Xinyu/使用指南.md) · [项目源码](Xinyu/)
+
+首次安装选完整版。已经安装同签名心语 AI 且模型可用，选轻量版覆盖升级即可。请在系统里选择「心语 AI」键盘。
+
+## Original LoveMasterKeyboard project
+
 Android offline lightweight romantic reply keyboard (black & gold).
 
 ## Build APK

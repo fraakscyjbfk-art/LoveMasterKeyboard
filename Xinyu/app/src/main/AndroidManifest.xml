@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="cn.xinyu.ime" android:versionCode="2" android:versionName="1.1.0">
+    package="cn.xinyu.ime" android:versionCode="3" android:versionName="1.2.0">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
     <application android:label="心语 AI" android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher" android:theme="@style/Theme.Xinyu"

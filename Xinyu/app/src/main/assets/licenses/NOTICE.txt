@@ -1,4 +1,4 @@
-Xinyu 1.1.0  •  心语 AI
+Xinyu 1.2.0  •  心语 AI
 App and UI code © 2026 Xinyu project. Source provided separately for personal use and modification.
 Qwen3 0.6B by Qwen Team, Q4_K_M quantization by Unsloth. Apache-2.0. Where bundled, model bytes are unmodified.
 llama.cpp b5400 (ggml authors, MIT). Android NDK libc++ (LLVM, Apache-2.0 with LLVM exceptions).

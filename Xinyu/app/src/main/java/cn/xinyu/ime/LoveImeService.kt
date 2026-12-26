@@ -1,7 +1,6 @@
 package cn.xinyu.ime
 import android.content.*
 import android.inputmethodservice.InputMethodService
-import android.os.*
 import android.text.InputType
 import android.view.*
 import android.view.inputmethod.*
@@ -17,15 +16,13 @@ class LoveImeService:InputMethodService(){
     private var buffer=""
     private var locked=false
     private var ai=false
-    private var message=""
-    private var stance=0
-    private var batch=0
-    private var prior=listOf<String>()
+    private var revision=0L
     private var task=0L
+    private var instant:Runnable?=null
     private var lines=listOf<String>()
     private var status=""
     private var ticker:Runnable?=null
-    private var shown=true
+    private var shown=false
     private val compact get()=resources.configuration.screenHeightDp<490
     private val kh get()=if(compact)34 else 46
     private val lexLoader=Executors.newSingleThreadExecutor()
@@ -49,7 +46,7 @@ class LoveImeService:InputMethodService(){
     }
     override fun onStartInput(attribute:EditorInfo?,restarting:Boolean){
         super.onStartInput(attribute,restarting)
-        if(!restarting)reset()
+        if(!restarting){reset();root?.removeAllViews()}
         val flags=attribute?.inputType?:0
         val variation=flags and InputType.TYPE_MASK_VARIATION
         val type=flags and InputType.TYPE_MASK_CLASS
@@ -69,8 +66,8 @@ class LoveImeService:InputMethodService(){
         super.onStartInputView(info,restarting)
         shown=true;u=Ui(this);paint()
     }
-    override fun onFinishInputView(finishingInput:Boolean){shown=false;reset();super.onFinishInputView(finishingInput)}
-    override fun onFinishInput(){reset();super.onFinishInput()}
+    override fun onFinishInputView(finishingInput:Boolean){shown=false;reset();root?.removeAllViews();super.onFinishInputView(finishingInput)}
+    override fun onFinishInput(){shown=false;reset();root?.removeAllViews();super.onFinishInput()}
     override fun onWindowHidden(){
         shown=false;reset();root?.removeAllViews();super.onWindowHidden()
     }
@@ -78,18 +75,19 @@ class LoveImeService:InputMethodService(){
     override fun onDestroy(){destroyed=true;reset();root=null;lexLoader.shutdownNow();Local.unload();super.onDestroy()}
 
     private fun reset(){
-        clearTask()
-        stopTick()
-        caps=false;buffer="";ai=false;clearMessage()
+        stopTick();clearReplies()
+        caps=false;buffer=""
         candidates=null
     }
-    private fun clearTask(){if(task>0){Local.cancel(task);task=0}}
+    private fun clearReplies(){
+        revision++
+        instant?.let{Local.main.removeCallbacks(it)}
+        instant=null
+        if(task!=0L)Local.cancel(task)
+        task=0L;ai=false;status="";lines=emptyList()
+    }
     private fun stopTick(){ticker?.let{Local.main.removeCallbacks(it)};ticker=null}
     private fun chooseKeyboard(){stopTick();getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()}
-    private fun settings(){
-        runCatching{startActivity(Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("options",true))}
-            .onFailure{toast("请从桌面打开「心语 AI」")}
-    }
     private fun write(s:String){
         if(s.isEmpty())return
         val ic=currentInputConnection?:return
@@ -120,14 +118,6 @@ class LoveImeService:InputMethodService(){
         if(!locked && i in 0..2)put("layout",i)
         paint()
     }
-    private fun switchToChat(){
-        if(locked)return
-        buffer="";ai=true;clearMessage();paint()
-    }
-    private fun clearMessage(){
-        clearTask();message="";status="";lines=emptyList();batch=0;stance=0;prior=emptyList()
-    }
-    private fun toKeyboard(){clearMessage();ai=false;paint()}
     private fun paint(){
         val box=root?:return
         if(!shown||destroyed)return
@@ -176,11 +166,10 @@ class LoveImeService:InputMethodService(){
         area.removeAllViews()
         val bar=u.row()
         if(buffer.isEmpty()){
-            if(!locked)bar.key("心语",1.25f,true,true){switchToChat()}
+            if(!locked)bar.key("粘贴并回复",1.95f,true,true){pasteAndReply()}
             else bar.key("隐私输入",1.5f,false,true,true){}
             if(!locked)bar.key(if(board==1)"26 键" else "九宫格",1.22f,false,true,true){selectLayout(if(board==1)0 else 1)}
             bar.key("切换",1f,false,true,true){chooseKeyboard()}
-            if(!locked)bar.key("设置",1f,false,true,true){settings()}
             bar.key("收起",1f,false,true,true){requestHideSelf(0)}
             area.addView(bar,lp(-1,-1))
         }else{
@@ -206,7 +195,9 @@ class LoveImeService:InputMethodService(){
             nextBatch()
             if(list.isEmpty())bar.addView(u.txt(when{lexFail->"词库未载入";lex==null->"词库载入中…";else->" 继续输入拼音"},13,u.sub))
             h.addView(bar,FrameLayout.LayoutParams(-2,-1))
-            val r=u.row();r.addView(h,lp(0,-1,1f))
+            val r=u.row()
+            if(!locked)r.key("粘贴并回复",.56f,true,true){pasteAndReply()}
+            r.addView(h,lp(0,-1,1f))
             r.key("清除",.19f,false,true,true){buffer="";refreshCandidates()}
             area.addView(r,lp(-1,-1))
         }
@@ -278,88 +269,85 @@ class LoveImeService:InputMethodService(){
             if(buffer.isNotEmpty())flush()else requestHideSelf(0)
         }
     }
-    private fun plan(preferBank:Boolean=true)=Local.request(this,message,stance,preferBank,prior)
-    private fun fixed(){
-        clearTask()
-        val result=Local.quick(this,plan(),batch++)
-        status=result.source;lines=result.lines;paint()
+    private fun active(version:Long)=version==revision && ai && shown && !locked && !destroyed
+
+    // Only an explicit tap reads the clipboard. Never put incoming text in the host field.
+    private fun pasteAndReply(){
+        if(locked || !shown || destroyed)return
+        clearReplies()
+        val text=readClip()
+        if(text.isBlank()){
+            paint();toast("请先复制对方的文字。已标记为敏感的内容不会读取。");return
+        }
+        val j=KeyboardReplies.request(text,num("stage",1),num("lang"))
+        if(j.problem()!=null){
+            paint();toast("请复制对方最后说的那句话");return
+        }
+        ai=true
+        val version=revision
+        val fast=Local.quick(this,j).lines
+        if(j.scene.pause){
+            lines=fast;paint();return
+        }
+        status="正在想怎么回…"
+        paint()
+        task=Local.generate(this,j){p->
+            if(!active(version))return@generate
+            task=0L
+            instant?.let{Local.main.removeCallbacks(it)}
+            instant=null
+            // Never move a suggestion after it has become a tap target.
+            if(lines.isNotEmpty())return@generate
+            lines=KeyboardReplies.choose(p.lines,fast,j.chat.last)
+            status=if(lines.isEmpty())"暂用通用短句" else ""
+            if(lines.size<3){
+                val extra=KeyboardReplies.fallback(j)
+                lines=KeyboardReplies.choose(lines,extra,j.chat.last)
+            }
+            paint()
+        }
+        if(fast.isNotEmpty()){
+            // Keep common replies responsive during first-run model extraction or a slow load.
+            instant=Runnable{
+                if(active(version) && task!=0L && lines.isEmpty()){
+                    lines=fast;status="";paint()
+                }
+                instant=null
+            }.also{Local.main.postDelayed(it,1500)}
+        }
+    }
+    private fun insertReply(line:String,version:Long){
+        if(!active(version) || line !in lines)return
+        val ic=currentInputConnection
+        if(ic==null){toast("请点一下输入框再试");return}
+        if(!ic.getSelectedText(0).isNullOrEmpty()){
+            toast("已选中文字，请先点一下要插入的位置");return
+        }
+        if(ic.commitText(line,1)){clearReplies();paint()} else toast("请点一下输入框再试")
     }
     private fun compose(root:LinearLayout){
-        val height=if(compact)(resources.configuration.screenHeightDp*.60).toInt() else minOf(375,(resources.configuration.screenHeightDp*.56).toInt())
+        val version=revision
+        val bar=u.row()
+        root.addView(bar,lp(-1,dp(if(compact)40 else 46)))
+        bar.key("粘贴并回复",1.95f,true,true){pasteAndReply()}
+        bar.addView(u.space(1),lp(0,1,2.1f))
+        bar.key("‹ 键盘",1.12f,false,true,true){clearReplies();paint()}
         val sc=ScrollView(this)
-        root.addView(sc,lp(-1,dp(height)))
-        val body=u.col().apply{padding(4,1)}
+        root.addView(sc,lp(-1,dp(4*kh)))
+        val body=u.col()
         sc.addView(body)
-        val top=row(body)
-        top.key("‹ 键盘",1.05f,false,true,true){toKeyboard()}
-        top.key("粘贴消息",1.6f,true,true){
-            clearMessage()
-            message=readClip()
-            if(message.isEmpty()){
-                status="剪贴板没有普通文本，或内容已标记为敏感。";paint()
-            }else fixed()
-        }
-        top.key("清空",.88f,false,true,true){clearMessage();paint()}
-        top.key("切换",.88f,false,true,true){chooseKeyboard()}
-        val j=plan()
-        val matched=j.bank().isNotEmpty()
-        val hint=if(message.isEmpty())"先复制消息，再点「粘贴消息」。点回复只填入，不发送。"
-            else if(message.length>62 || message.contains('\n'))"回复「"+j.chat.last.takeLast(52)+"」"
-            else message
-        body.addView(u.txt(hint,13,u.sub).apply{
-            maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;padding(6,4)
+        if(status.isNotEmpty())body.addView(u.txt(status,13,u.sub).apply{
+            gravity=Gravity.CENTER
+            minHeight=dp(if(lines.isEmpty())4*kh else 24)
         })
-        if(j.scene.invitation)body.addView(u.strip(Scenes.choices,stance){
-            stance=it;batch=0;prior=emptyList();fixed()
-        })
-        body.addView(u.strip(Dialogue.stages,j.stage){setChoice("stage",it)})
-        body.addView(u.strip(Dialogue.tones,j.tone){setChoice("tone",it)})
-        val r=row(body)
-        if(task!=0L)r.key("停止生成",1.5f,true,true){clearTask();status="已停止";paint()}
-        else if(j.scene.pause)r.key("尊重对方意愿",1.45f,true,true){fixed()}
-        else {
-            val button=when{
-                !matched->"本地 AI 生成"
-                prior.isNotEmpty()->"再选一组"
-                else->"AI 优选"
-            }
-            r.key(button,1.16f,true,true){ask(true)}
-            if(matched)r.key("自由写",.9f,false,true){ask(false)}
-        }
-        if(matched && !j.scene.pause)r.key(if(batch>0)"换短句" else "固定短句",1f,false,true){fixed()}
-        r.key("设置",.72f,false,true){settings()}
-        if(status.isNotEmpty())body.addView(u.txt(status,12,u.accent).apply{padding(6,4)})
         for(line in lines){
-            val v=u.button(line,false,15,43,u.card){
-                if(shown && !locked && ai && !destroyed && line in lines){
-                    val selected=currentInputConnection?.getSelectedText(0)
-                    if(!selected.isNullOrEmpty()){toast("已选中文字，请先点一下要插入的位置");return@button}
-                    write(line);toKeyboard()
-                }
-            }.apply{gravity=Gravity.CENTER_VERTICAL or Gravity.START;padding(12,9)}
-            body.addView(v,lp());v.spacing(1,2)
-        }
-        if(lines.isEmpty() && task==0L)body.addView(u.txt("左右滑动选语气。想改自己的消息，可以复制草稿并选择「文字润色」。",13,u.sub).apply{padding(7,6)})
-    }
-    private fun setChoice(key:String,i:Int){
-        clearTask();put(key,i);lines=emptyList();status="";batch=0;prior=emptyList()
-        if(!plan().scene.invitation)stance=0
-        if(message.isNotEmpty() || num("tone") in Dialogue.canStart)fixed() else paint()
-    }
-    private fun ask(rank:Boolean){
-        val request=plan(rank)
-        request.problem()?.let{status=it;lines=emptyList();paint();return}
-        if(request.scene.pause){fixed();return}
-        lines=emptyList()
-        status=Local.current(this).name+if(rank && request.bank().isNotEmpty())" · 正在本机优选…" else " · 本机生成中，首次加载稍慢…"
-        var token=0L
-        token=Local.generate(this,request){p->
-            if(token==task && !destroyed && shown && ai && !locked){
-                task=0;lines=p.lines;status=p.source
-                prior=if(p.source.startsWith("AI 优选") || p.source.startsWith("本地 AI"))lines else emptyList()
-                paint()
+            val v=u.button(line,false,16,if(compact)40 else 55,u.card){
+                insertReply(line,version)
+            }.apply{
+                gravity=Gravity.CENTER_VERTICAL or Gravity.START
+                padding(14,if(compact)5 else 9)
             }
+            body.addView(v,lp());v.spacing(2,2)
         }
-        task=token;paint()
     }
 }

@@ -29,6 +29,7 @@ public class XinyuUiTest {
   @Test public void app() {
     var handle=Robolectric.buildActivity(MainActivity.class).setup();
     var act=handle.get();var v=act.getWindow().getDecorView();
+    assertNotNull(find(v,"选择当前键盘"));hit(v,"写回复");
     hit(v,"试用示例");hit(v,"查看固定短句");
     hit(v,"开会挺耗神的，先歇一会儿吧。");
     assertEquals("开会挺耗神的，先歇一会儿吧。",act.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());
@@ -60,7 +61,7 @@ public class XinyuUiTest {
     var handle=Robolectric.buildActivity(MainActivity.class).setup();
     var act=handle.get();var v=act.getWindow().getDecorView();
     try{
-      assertNull(find(v,"需要准备本地模型"));
+      hit(v,"写回复");assertNull(find(v,"需要准备本地模型"));
       hit(v,"试用示例");hit(v,"AI 优选");
       Local.INSTANCE.getQueue().submit(()->{}).get(90,java.util.concurrent.TimeUnit.SECONDS);
       org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -104,43 +105,148 @@ public class XinyuUiTest {
     hit(v,"九宫格");
     for(String key:new String[]{"6 MNO","4 GHI","4 GHI","2 ABC","6 MNO"})hit(v,key);
     hit(v,"你好");assertEquals("你好你好",text.toString());
-    var clipboard=s.getSystemService(ClipboardManager.class);
-    clipboard.setPrimaryClip(ClipData.newPlainText("example","今天好累啊"));
-    hit(v,"心语");assertNull(find(v,"今天好累啊"));
-    hit(v,"粘贴消息");assertNotNull(find(v,"今天好累啊"));
-    hit(v,"辛苦啦，今晚就早点休息吧。");
-    assertEquals("你好你好辛苦啦，今晚就早点休息吧。",text.toString());assertEquals(0,sent.get());
-    hit(v,"心语");assertNull(find(v,"今天好累啊"));
-    clipboard.setPrimaryClip(ClipData.newPlainText("example","周末看电影吗？"));
-    hit(v,"粘贴消息");assertNotNull(find(v,"你想看哪一部呀？"));
-    hit(v,"婉拒");assertNotNull(find(v,"谢谢你约我，这次我就不去了。"));
-    hit(v,"换短句");assertNull(find(v,"谢谢你约我，这次我就不去了。"));
-    hit(v,"粘贴消息");assertNotNull(find(v,"你想看哪一部呀？"));
-    hit(v,"清空");assertNull(find(v,"婉拒"));
-    clipboard.setPrimaryClip(ClipData.newPlainText("example","我想自己静静"));
-    hit(v,"粘贴消息");assertNull(find(v,"自由写"));assertNull(find(v,"AI 优选"));
-    assertNotNull(find(v,"好，那我先不打扰你了。"));
-    hit(v,"‹ 键盘");hit(v,"26 键");
+    assertNotNull(find(v,"粘贴并回复"));
+    hit(v,"26 键");
     for(char c:"wxn".toCharArray())hit(v,""+c);
     hit(v,"我想你");assertTrue(text.toString().endsWith("我想你"));
     for(char c:"shi".toCharArray())hit(v,""+c);
     assertNotNull(find(v,"更多 ›"));
     String nextWord=l.find("shi",false,false).get(14).getWord();
     assertNull(find(v,nextWord));hit(v,"更多 ›");assertNotNull(find(v,nextWord));hit(v,"清除");
+    for(String layout:new String[]{"ABC","123","#+=","返回"}){
+      hit(v,layout);assertNotNull(find(v,"粘贴并回复"));
+    }
+    h.destroy();
+  }
+
+  private static List<String> replies(LoveImeService s){return ReflectionHelpers.getField(s,"lines");}
+  private static void finishModel() throws Exception {
+    Local.INSTANCE.getQueue().submit(()->{}).get(90,java.util.concurrent.TimeUnit.SECONDS);
+    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+  }
+  private static void noOptions(View v){
+    var labels=new ArrayList<>(List.of("心语","设置","粘贴消息","本地 AI 生成","AI 优选","换短句","再选一组","自由写","停止生成","清空"));
+    labels.addAll(Dialogue.INSTANCE.getStages());
+    labels.addAll(Dialogue.INSTANCE.getTones());
+    labels.addAll(Scenes.INSTANCE.getChoices());
+    for(String label:labels)assertNull(label,find(v,label));
+  }
+  private static void onlyReplies(View v, List<String> lines){
+    if(v instanceof TextView){
+      String label=((TextView)v).getText().toString();
+      assertTrue("unexpected text: "+label, label.equals("粘贴并回复")||label.equals("‹ 键盘")||lines.contains(label));
+    }else if(v instanceof ViewGroup){
+      var g=(ViewGroup)v;
+      for(int i=0;i<g.getChildCount();i++)onlyReplies(g.getChildAt(i),lines);
+    }
+  }
+  private static EditorInfo chat(){
+    var info=new EditorInfo();info.packageName="test.chat";info.inputType=InputType.TYPE_CLASS_TEXT;
+    return info;
+  }
+  @Test public void pasteWithoutOpeningApp() throws Exception {
+    String model=System.getProperty("model");
+    org.junit.Assume.assumeTrue(model!=null && new File(model).isFile());
+    var app=RuntimeEnvironment.getApplication();
+    var file=Local.INSTANCE.getModels().get(0).file(app);
+    file.getParentFile().mkdirs();
+    java.nio.file.Files.createSymbolicLink(file.toPath(),new File(model).toPath().toAbsolutePath());
+    app.getSharedPreferences("ui",0).edit().putInt("tone",18).putInt("n",10).apply();
+    var h=Robolectric.buildService(LoveImeService.class).create();
+    var s=h.get();var info=chat();
+    s.onStartInput(info,false);View v=s.onCreateInputView();s.onStartInputView(info,false);
+    var clip=s.getSystemService(ClipboardManager.class);
+    var sent=new AtomicInteger();var commits=new AtomicInteger();var text=new StringBuilder("草稿");
+    var selected=new StringBuilder("原有文字");
+    BaseInputConnection conn=new BaseInputConnection(v,true){
+      public boolean commitText(CharSequence out,int pos){commits.incrementAndGet();text.append(out);return true;}
+      public boolean performEditorAction(int action){sent.incrementAndGet();return true;}
+      public boolean sendKeyEvent(KeyEvent e){sent.incrementAndGet();return true;}
+      public CharSequence getSelectedText(int f){return selected;}
+    };
+    ReflectionHelpers.setField(s,"mStartedInputConnection",conn);
+    try {
+      String msg="周末看电影吗？";
+      clip.setPrimaryClip(ClipData.newPlainText("example",msg));
+      assertTrue(replies(s).isEmpty());noOptions(v);hit(v,"粘贴并回复");
+      assertNull(find(v,msg));noOptions(v);
+      assertTrue((long)ReflectionHelpers.getField(s,"task")>0L);
+      finishModel();
+      var list=replies(s);assertEquals(3,new HashSet<>(list).size());
+      onlyReplies(v,list);assertEquals("草稿",text.toString());
+      for(String row:list){assertTrue(row.endsWith("？"));assertNotNull(find(v,row));}
+      assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+      var button=find(v,list.get(0));button.performClick();assertEquals(0,commits.get());
+      selected.setLength(0);button.performClick();button.performClick();
+      assertEquals("草稿"+list.get(0),text.toString());assertEquals(1,commits.get());
+      assertEquals(msg,clip.getPrimaryClip().getItemAt(0).getText().toString());
+      assertTrue(replies(s).isEmpty());assertNotNull(find(v,"q"));
+      // Novel text without a matching phrase triggers generation immediately.
+      String fresh="今天在阳台上发现我种的小番茄终于变红了";
+      assertTrue(KeyboardReplies.INSTANCE.request(fresh,1,0).bank().isEmpty());
+      clip.setPrimaryClip(ClipData.newPlainText("example",fresh));
+      hit(v,"粘贴并回复");noOptions(v);assertNull(find(v,fresh));finishModel();
+      var generated=replies(s);
+      assertEquals(3,new HashSet<>(generated).size());
+      for(String row:generated){assertNotNull(find(v,row));assertNotEquals(fresh,row);}
+      for(String row:generated)assertFalse(row.contains("我种的"));
+      System.out.println("Synthetic open topic: "+generated);
+      // Replace the clipboard while the first request is running.
+      clip.setPrimaryClip(ClipData.newPlainText("example","今天好累啊"));
+      hit(v,"粘贴并回复");
+      clip.setPrimaryClip(ClipData.newPlainText("example","我想自己静静"));
+      hit(v,"粘贴并回复");finishModel();noOptions(v);
+      assertEquals(3,replies(s).size());onlyReplies(v,replies(s));
+      assertNotNull(find(v,"好，那我先不打扰你了。"));
+      var old=find(v,"好，那我先不打扰你了。");
+      hit(v,"‹ 键盘");old.performClick();assertTrue(replies(s).isEmpty());
+      assertEquals(1,commits.get());assertEquals(0,sent.get());
+      assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+    }finally{
+      h.destroy();finishModel();java.nio.file.Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  @Test public void privacyAndReset() throws Exception {
+    var h=Robolectric.buildService(LoveImeService.class).create();
+    var s=h.get();var info=chat();
+    s.onStartInput(info,false);View v=s.onCreateInputView();s.onStartInputView(info,false);
+    var clip=s.getSystemService(ClipboardManager.class);
+    clip.clearPrimaryClip();hit(v,"粘贴并回复");assertTrue(replies(s).isEmpty());
     ClipData hidden=ClipData.newPlainText("private","今天好累啊");
     android.os.PersistableBundle marked=new android.os.PersistableBundle();
     marked.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);hidden.getDescription().setExtras(marked);
-    clipboard.setPrimaryClip(hidden);hit(v,"心语");hit(v,"粘贴消息");assertNull(find(v,"今天好累啊"));
-    assertNotNull(find(v,"剪贴板没有普通文本，或内容已标记为敏感。"));
-    hit(v,"‹ 键盘");
-    clipboard.setPrimaryClip(ClipData.newPlainText("test","我：明天约个时间？\n对方：明天没空，改天吧。"));
-    hit(v,"心语");hit(v,"粘贴消息");assertNotNull(find(v,"好呀，那就改天。"));
-    s.onFinishInputView(true);s.onStartInput(info,false);s.onStartInputView(info,false);
+    clip.setPrimaryClip(hidden);hit(v,"粘贴并回复");assertTrue(replies(s).isEmpty());
+    assertEquals(0L,(long)ReflectionHelpers.getField(s,"task"));
+    clip.setPrimaryClip(ClipData.newPlainText("test","对方：在吗？\n我：我在"));
+    hit(v,"粘贴并回复");assertTrue(replies(s).isEmpty());assertNull(find(v,"‹ 键盘"));
+    clip.setPrimaryClip(ClipData.newPlainText("test","我：明天约个时间？\n对方：明天没空，改天吧。"));
+    hit(v,"n");hit(v,"粘贴并回复");finishModel();assertEquals(3,replies(s).size());
+    assertNotNull(find(v,"好呀，那就改天。"));noOptions(v);
+    hit(v,"‹ 键盘");assertNotNull(find(v,"清除"));hit(v,"清除");
+    hit(v,"粘贴并回复");s.onFinishInputView(true);s.onFinishInput();finishModel();
+    s.onStartInput(info,false);s.onStartInputView(info,false);assertTrue(replies(s).isEmpty());
     assertNull(find(v,"好呀，那就改天。"));
-    hit(v,"心语");assertEquals(0,sent.get());
-    info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD;
-    s.onStartInput(info,false);s.onStartInputView(info,false);assertNull(find(v,"心语"));assertNull(find(v,"粘贴消息"));
-    assertNotNull(find(v,"隐私输入"));
+    for(int cls:new int[]{InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_CLASS_NUMBER,InputType.TYPE_CLASS_PHONE,InputType.TYPE_CLASS_TEXT}){
+      info.inputType=cls;
+      if(cls==InputType.TYPE_CLASS_TEXT)info.imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+      s.onStartInput(info,false);s.onStartInputView(info,false);
+      assertNull(find(v,"粘贴并回复"));assertNotNull(find(v,"隐私输入"));
+    }
     h.destroy();
+  }
+  @Test public void automaticReplyQuality(){
+    var auto=KeyboardReplies.INSTANCE;
+    String msg="今天在阳台上发现我种的小番茄终于变红了";
+    var rows=auto.choose(List.of("周二小番茄熟了呀！","明天我过来看看。","哎呀，我种的小番茄终于变红啦！","吃起来甜吗？","吃起来甜吗","你种了多久呀？",msg),List.of(),msg);
+    assertEquals(List.of("吃起来甜吗？","你种了多久呀？"),rows);
+    for(String example:List.of("吃饭了吗？","你怎么还没睡","今天晚霞好美啊","昨晚做了个梦","我路上遇到一只小猫","我最近在单曲循环一首歌","你觉得两个人在一起最重要的是什么？")){
+      var j=auto.request(example,1,0);
+      assertEquals(3,j.getCount());assertTrue(j.bank().size()>=3);
+    }
+    assertEquals(3,auto.request("加班好累",1,0).getTone());
+    assertTrue(auto.request("请别再联系我",5,0).getScene().getPause());
   }
 }

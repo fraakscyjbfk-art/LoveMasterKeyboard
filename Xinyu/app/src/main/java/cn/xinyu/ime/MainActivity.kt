@@ -35,7 +35,7 @@ class MainActivity:Activity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        page=savedInstanceState?.getInt("page")?:0
+        page=savedInstanceState?.getInt("page")?:1
         pending=savedInstanceState?.getInt("pending")?:0
         if(intent.getBooleanExtra("options",false))page=2
         draw()
@@ -139,7 +139,8 @@ class MainActivity:Activity(){
             }
         }
         block("想怎么回？"){
-            note("贴一句消息，或分行写「我：」「对方：」。回复以最后一句为准。")
+            note("聊天时不用打开本应用。复制对方的话，点心语键盘的「粘贴并回复」，就能从最多三句回复里挑一句。")
+            note("在这里也能试写。分行标注「我：」「对方：」，以最后一句为准。")
             val box=u.field("例如  刚下班，外面下雨了，没带伞。",1200)
             box.setText(draft);box.setSelection(box.length())
             editor=box;addView(box)
@@ -271,7 +272,7 @@ class MainActivity:Activity(){
             addView(u.button("选择当前键盘",true){getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()})
         }
         block("03   练习一下"){
-            note("在这里试打 nihao，或在九宫格按 64426。聊天时先复制对方的话，点键盘左上角「心语」再点「粘贴消息」。候选只填入，不会自动发送。")
+            note("在这里试打 nihao，或在九宫格按 64426。在微信等应用复制对方的话，点聊天输入框，再点键盘左上角「粘贴并回复」。选一句填入，确认后自己发送。全程留在聊天窗口即可。键盘会自动选择语气，无需先在这里试写。")
             addView(u.field("在这里试试键盘",400,2))
         }
         block("只处理你选择的内容"){
@@ -308,14 +309,14 @@ class MainActivity:Activity(){
             picker("power",listOf("均衡 · 4 线程","节能 · 2 线程"))
         }
         block("回复偏好"){
-            note("目标条数 · 优选最多 6 条，自由写最多 10 条")
+            note("应用内条数 · 键盘自动推荐最多 3 条")
             val opt=u.col()
             fun count(){
                 opt.removeAllViews()
                 opt.addView(u.strip((1..10).map{it.toString()},num("n",3)-1){put("n",it+1);count()})
             }
             count();addView(opt);addView(u.space(12))
-            note("回复长度 · 键盘和主应用共用");picker("length",Dialogue.lengths,1)
+            note("回复长度 · 仅用于应用内写回复");picker("length",Dialogue.lengths,1)
             addView(u.space(10));note("AI 输出语言");picker("lang",Dialogue.languages)
             addView(u.space(10));note("键盘候选字形 · 繁体采用单字转换")
             picker("trad",listOf("简体","繁體"))
@@ -360,7 +361,7 @@ class MainActivity:Activity(){
                 })
             }
         }
-        block("关于心语 AI  1.1"){
+        block("关于心语 AI  1.2"){
             note("专为 Android 13 及以上的 POCO F5 准备。设备端运行，不含互联网权限。轻量模型可能误解语境，使用前请逐句确认。")
             addView(u.button("查看开源组件与许可",false,14,43){
                 val names=assets.list("licenses")?:emptyArray()
