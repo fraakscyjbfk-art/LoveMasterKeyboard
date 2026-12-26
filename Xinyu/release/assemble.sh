@@ -18,10 +18,19 @@ echo "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a  $model" 
 cat "$work/full.before-model" "$model" "$work/full.after-model" > "$work/Xinyu-1.1.apk"
 cp SHA256SUMS "$work/"
 (cd "$work" && sha256sum --check SHA256SUMS)
-signer="$(find -L "${ANDROID_HOME:?}/build-tools" -name apksigner -type f -print | sort -V | tail -1)"
-[[ -x "$signer" ]]
+signer="${ANDROID_HOME:?}/build-tools/35.0.0/apksigner"
+if [[ ! -x "$signer" ]]; then
+  signer="$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f -print | sort -V | tail -1)"
+fi
+if [[ ! -x "$signer" ]]; then echo 'No Android SDK apksigner installed' >&2; exit 1; fi
+echo "Verifying with $signer"
+fingerprint=17ea10076ace416788563f838fbc564de8a0cbab7a4531dceaae8f5f4892b812
 for file in Xinyu-1.1.apk Xinyu-1.1-Lite.apk; do
-  "$signer" verify --print-certs "$work/$file" > "$work/cert.txt"
-  grep -F 'Signer #1 certificate SHA-256 digest: 17ea10076ace416788563f838fbc564de8a0cbab7a4531dceaae8f5f4892b812' "$work/cert.txt"
+  echo "Checking $file"
+  "$signer" verify --print-certs --verbose "$work/$file" | tee "$work/cert.txt"
+  # Different build tools label the same signer differently. Compare the fingerprint itself.
+  if ! tr -d ': ' < "$work/cert.txt" | grep -iF "$fingerprint"; then
+    echo 'Unexpected Android signing certificate digest' >&2; exit 1
+  fi
   mv "$work/$file" out/
 done

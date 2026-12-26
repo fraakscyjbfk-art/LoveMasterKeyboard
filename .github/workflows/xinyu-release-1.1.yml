@@ -5,6 +5,7 @@ on:
       - release/xinyu-1.1.0
     paths:
       - Xinyu/release/SHA256SUMS
+      - Xinyu/release/assemble.sh
 permissions: {}
 jobs:
   release:
