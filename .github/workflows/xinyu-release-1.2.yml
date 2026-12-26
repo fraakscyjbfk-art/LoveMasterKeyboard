@@ -1,0 +1,35 @@
+name: Publish signed Xinyu 1.2 APKs
+on:
+  push:
+    branches:
+      - release/xinyu-1.2.0
+    paths:
+      - Xinyu/release/SHA256SUMS
+      - Xinyu/release/assemble.sh
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'fraakscyjbfk-art/LoveMasterKeyboard' && github.ref == 'refs/heads/release/xinyu-1.2.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reassemble the two signed packages and verify their SHA-256 and Android signatures
+        run: bash Xinyu/release/assemble.sh
+      - name: Publish the verified packages at the source commit
+        working-directory: Xinyu/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: fraakscyjbfk-art/LoveMasterKeyboard
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum -c ../SHA256SUMS)
+          gh release create xinyu-v1.2.0 \
+            --target 1cd011812ba84c89ef846464689efa49b32942ac \
+            --title "心语 AI 1.2.0 · 键盘内一键粘贴回复" \
+            --notes-file notes.md \
+            out/Xinyu-1.2.apk out/Xinyu-1.2-Lite.apk SHA256SUMS
