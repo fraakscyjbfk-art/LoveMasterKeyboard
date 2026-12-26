@@ -1,0 +1,5 @@
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="cn.xinyu.ime.MainActivity" android:supportsSwitchingToNextInputMethod="true">
+    <subtype android:imeSubtypeLocale="zh_CN" android:languageTag="zh-Hans-CN"
+        android:imeSubtypeMode="keyboard" android:isAsciiCapable="true" />
+</input-method>

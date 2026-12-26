@@ -1,0 +1,7 @@
+Xinyu 1.1.0  •  心语 AI
+App and UI code © 2026 Xinyu project. Source provided separately for personal use and modification.
+Qwen3 0.6B by Qwen Team, Q4_K_M quantization by Unsloth. Apache-2.0. Where bundled, model bytes are unmodified.
+llama.cpp b5400 (ggml authors, MIT). Android NDK libc++ (LLVM, Apache-2.0 with LLVM exceptions).
+ONNX Runtime 1.22.0 (Microsoft, MIT). PaddleOCR PP-OCRv4 mobile models converted to ONNX by RapidOCR contributors, and PP-OCR character dictionary, Apache-2.0.
+Pinyin candidates derived and re-ranked from jieba 0.42.1 frequency data and pypinyin 0.54.0. Added custom conversation terms and pronunciations. Traditional character map simplified from OpenCC STCharacters via opencc-python-reimplemented 0.1.7.
+Kotlin standard library 1.9.23 (JetBrains, Apache-2.0). Full notices in this folder.
